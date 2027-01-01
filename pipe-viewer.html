@@ -1,0 +1,189 @@
+<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#0b1d30"><meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline';connect-src 'none';base-uri 'none';form-action 'none'"><title>PIPE VIEWER · 3D 管件</title><style>
+*{box-sizing:border-box}body{margin:0;background:#0b1d30;color:#eaf4ff;font:14px -apple-system,system-ui,sans-serif;height:100vh;height:100dvh;display:flex;flex-direction:column;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);overflow:hidden}
+header,nav,footer,.bar{display:flex;align-items:center;gap:7px}header{padding:9px 13px}strong{letter-spacing:1px;font-size:16px}small,#scaleText{font-size:11px;color:#99b7d1}button,.open,select,input{font:inherit;color:inherit;border:1px solid #38566e;background:#163149;border-radius:10px;min-height:40px;padding:7px 10px;cursor:pointer;touch-action:manipulation}button:active,.active,.open{background:#176dcc;border-color:#448fe3;color:white}.open{display:flex;align-items:center;font-weight:600;margin-left:auto}#file{display:none}
+section{background:#f1f5f9;color:#1b354f;padding:10px 12px;display:grid;grid-template-columns:1fr 1.26fr .82fr;gap:8px}section label{font-weight:600;font-size:12px;color:#506981;min-width:0}select,input{font-size:16px;color:#112e48;background:white;border-color:#cad7e3;width:100%;min-width:0;padding:6px}select{margin-top:4px;font-weight:600}.bar{grid-column:1/-1}#search{flex:1}.bar button{background:white;border-color:#cad7e3;font-size:20px;line-height:1;width:43px}
+.viewer{flex:1;min-height:0;display:flex;flex-direction:column;background:radial-gradient(ellipse at center,#1e405b,#0b1d30 82%)}nav{padding:8px;justify-content:center}nav button{flex:1;max-width:110px;padding:5px 1px;font-size:13px}main{position:relative;flex:1;min-height:0}canvas{width:100%;height:100%;position:absolute;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+aside{position:absolute;left:12px;top:6px;pointer-events:none;font-size:12px;color:#cbe4fa;line-height:1.6;text-shadow:0 1px 3px #000;max-width:95%}#pieceLabel{font-size:16px;font-weight:bold;color:white}#warn{color:#ffd596;background:#452f1f}#warn:empty{display:none}.zoom{position:absolute;right:9px;bottom:75px;display:grid;gap:6px}.zoom button{font-size:20px;min-width:40px;background:#14324ccc}
+footer{justify-content:space-evenly;flex-wrap:wrap;padding:0 6px;background:#10273b}footer label{display:flex;align-items:center;gap:4px;min-height:42px;font-size:13px}input[type=checkbox]{accent-color:#259aff;width:17px;height:17px;min-height:0;margin:0}#hint{text-align:center;color:#abcded;font-size:12px;padding:6px 4px;background:#0b1d30}.lock header,.lock section,.lock #hint{display:none}
+@media(min-width:760px){section{grid-template-columns:1.5fr 1fr 1fr .8fr;align-items:end}.bar{grid-column:auto}header{padding:6px 16px}footer{justify-content:center;gap:34px}}
+@media(max-height:490px){body:not(.lock){display:grid;grid-template-columns:225px 1fr;grid-template-rows:auto 1fr}header{grid-area:1/1;padding:5px}strong{font-size:12px}header small,#hint{display:none}section{grid-area:2/1;display:flex;flex-direction:column;padding:6px;gap:3px;overflow:auto}section label{width:100%}.viewer{grid-area:1/2/3/3;height:100%}nav{padding:3px}footer label{min-height:32px}.zoom{bottom:52px}}
+</style></head><body>
+<header><strong>PIPE VIEWER</strong><small id="stat">示範</small><label class="open">載入圖冊<input id="file" type="file" accept=".json,application/json"></label><button id="clear" hidden>清除</button></header>
+<section><div class="bar"><input type="search" id="search" placeholder="搜尋配列、管號或暗號" aria-label="搜尋管件" autocomplete="off"><button id="prev" aria-label="上一支">‹</button><button id="next" aria-label="下一支">›</button></div>
+<label>配列<select id="line"></select></label><label>管號<select id="piece"></select></label><label>暗號<select id="spool"></select></label></section>
+<div class="viewer"><nav><button data-view="iso">等角</button><button data-view="front">前視</button><button data-view="top">上視</button><button data-view="side">側視</button><button id="fit">置中</button><button id="wide">全螢幕</button></nav>
+<main><canvas id="view"></canvas><aside><div id="pieceLabel"></div><div id="meta"></div><div id="warn"></div><span id="scaleText"></span></aside><div class="zoom"><button id="plus">＋</button><button id="minus">−</button></div></main>
+<footer><label><input type="checkbox" id="showPipe" checked>管身</label><label><input type="checkbox" id="showBranch" checked>支管</label><label><input type="checkbox" id="showFlange" checked>法蘭</label><label><input type="checkbox" id="showDims">尺寸</label><label><input type="checkbox" id="showCenter">中心線</label></footer></div>
+<div id="hint">單指旋轉 · 雙指平移、縮放、扭轉｜僅供示意</div><script>
+'use strict';
+let d,model,camera={yaw:-.78,pitch:.57,zoom:1,panX:0,panY:0};
+const ends=['A','B'],fitting=(x,k)=>x['spec'+k];
+const $=id=>document.getElementById(id);const rad=d=>d*Math.PI/180;const clamp=(a,b,c)=>Math.max(b,Math.min(c,a));const add=(a,b)=>a.map((x,i)=>x+b[i]);const sub=(a,b)=>a.map((x,i)=>x-b[i]);const mul=(a,s)=>a.map(x=>x*s);const dot=(a,b)=>a.reduce((t,x,i)=>t+x*b[i],0);const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];const norm=a=>Math.hypot(...a);const unit=a=>{const l=norm(a);return l>1e-10?mul(a,1/l):[0,0,0]};const fmt=(n,d=1)=>Number.isFinite(n)?n.toFixed(d):'—';const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function branchMesh(mesh,b,R,withFlange){
+ if(b.boss){addRing(mesh,sub(b.tip,mul(b.dir,1.65*b.r)),b.dir,b.r,.51*b.r,1.65*b.r,'boss');return}
+ if(b.mark)return;
+ if(b.axial){
+  const th=withFlange&&b.flange?b.flange.t:0;
+  addRing(mesh,b.base,b.dir,b.r,b.r*.88,b.reach-th,'branch');
+  if(th)addRing(mesh,sub(b.tip,mul(b.dir,th)),b.dir,b.flange.od/2,b.r,th,'flange',b.flange.square);
+  return
+ }
+ const n=32,u=unit(cross(b.axis,b.dir)),v=cross(b.dir,u),s=norm(cross(b.axis,b.dir));
+ const length=b.reach-(b.flange&&withFlange?b.flange.t:0);
+ const edge=[],rim=[];
+ for(let i=0;i<n;i++){
+  const a=2*Math.PI*i/n,y=b.r*Math.cos(a),z=b.r*Math.sin(a),w=add(mul(u,y),mul(v,z));
+  const t=(Math.sqrt(Math.max(0,R*R-y*y))-z*dot(b.dir,b.axis))/s;
+  edge.push(add(add(b.base,mul(b.dir,clamp(t,0,length))),w));
+  rim.push(add(add(b.base,mul(b.dir,length)),w))
+ }
+ for(let i=0;i<n;i++){const j=(i+1)%n;mesh.push({group:'branch',v:[edge[i],edge[j],rim[j],rim[i]]})}
+ if(b.flange&&withFlange)addRing(mesh,sub(b.tip,mul(b.dir,b.flange.t)),b.dir,b.flange.od/2,b.r,b.flange.t,'flange',b.flange.square)
+}
+let focusB=null;
+function addRing(mesh,c,t,outer,inner,thick,group,atEnd){let ref=Math.abs(t[2])<.9?[0,0,1]:[0,1,0];let u=unit(cross(t,ref)),v=unit(cross(t,u));const N=24;let rings=[];for(let dist of [0,thick])for(let r of [outer,inner])rings.push(Array.from({length:N},(_,j)=>{const q=j*2*Math.PI/N,x=Math.cos(q),y=Math.sin(q),b=atEnd&&r===outer?r/Math.max(Math.abs(x),Math.abs(y)):r;return add(add(c,mul(t,dist)),add(mul(u,b*x),mul(v,b*y)))}));for(let j=0;j<N;j++){let k=(j+1)%N;for(let [a,b] of [[0,2],[3,1],[1,0],[2,3]])mesh.push({v:[rings[a][j],rings[a][k],rings[b][k],rings[b][j]],group})}}
+function meshFor(m,withFlange=true,withBranch=true){const mesh=[],N=20,r=d.od/2;let u0=null;let rings=m.points.map(({p,t})=>{let u=u0?unit(sub(u0,mul(t,dot(u0,t)))):unit(cross(t,Math.abs(t[2])<.9?[0,0,1]:[0,1,0]));if(norm(u)<.5)u=unit(cross(t,[0,1,0]));let v=unit(cross(t,u));u0=u;return Array.from({length:N},(_,j)=>add(p,add(mul(u,r*Math.cos(j*2*Math.PI/N)),mul(v,r*Math.sin(j*2*Math.PI/N))))) });for(let i=0;i<rings.length-1;i++)for(let j=0;j<N;j++){let k=(j+1)%N;mesh.push({v:[rings[i][j],rings[i][k],rings[i+1][k],rings[i+1][j]],group:'pipe'})}for(let i of [0,m.points.length-1]){let {p,t}=m.points[i];let flange=i===0?d.flangeA:d.flangeB;if(withFlange&&flange){let f=fitting(d,i===0?'A':'B');addRing(mesh,p,mul(t,i===0?-1:1),f.od/2,f.id/2,f.t,'flange',d[i===0?'specA':'specB'].rating==='210K')}else{addRing(mesh,p,mul(t,i===0?1:-1),d.od/2,d.od/2-d.wall,.01,'pipe')}}if(withBranch)for(const b of m.branches)branchMesh(mesh,b,r,withFlange);return mesh}
+const cv=$('view'),ctx=cv.getContext('2d');let W=0,H=0;function resize(){const rect=cv.getBoundingClientRect(),ratio=Math.min(2,window.devicePixelRatio||1);W=rect.width;H=rect.height;cv.width=Math.round(W*ratio);cv.height=Math.round(H*ratio);ctx.setTransform(ratio,0,0,ratio,0,0);draw()}
+const viewMap={iso:[-.78,.57],front:[0,0],top:[0,Math.PI/2],side:[Math.PI/2,0]};function setView(name,fit=true){let a=viewMap[name];camera.rows=null;camera.yaw=a[0];camera.pitch=a[1];if(fit){focusB=null;camera.zoom=1;camera.panX=camera.panY=0}document.querySelectorAll('[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===name));draw()}
+function draw(){if(!W||!H)return;ctx.clearRect(0,0,W,H);ctx.strokeStyle='#31516b50';ctx.lineWidth=1;for(let x=W%32/2;x<W;x+=32){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke()}for(let y=H%32/2;y<H;y+=32){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}
+const [basisX,basisY,basisZ]=cameraRows();function rot(p){return [dot(p,basisX),dot(p,basisY),dot(p,basisZ)]};function axis(){let origin=[40,H-44];for(let [v,c,label] of [[[1,0,0],'#f98d83','X'],[[0,1,0],'#7bd6a0','Y'],[[0,0,1],'#75b7ff','Z']]){let q=rot(v);let e=[origin[0]+30*q[0],origin[1]+30*q[1]];ctx.beginPath();ctx.moveTo(...origin);ctx.lineTo(...e);ctx.strokeStyle=c;ctx.lineWidth=2;ctx.stroke();ctx.fillStyle=c;ctx.font='bold 11px system-ui';ctx.fillText(label,e[0]+3,e[1]-3)}}if(!model){ctx.fillStyle='#ffbaad';ctx.textAlign='center';ctx.font='14px system-ui';ctx.fillText('無可顯示的 3D 模型',W/2,H/2);ctx.textAlign='left';axis();return}
+const visible=$('showBranch').checked?model.branches:[];
+if(!visible.includes(focusB))focusB=null;
+let vertices=model.points.map(x=>x.p).concat(visible.map(b=>b.tip));let min=[0,1,2].map(i=>Math.min(...vertices.map(p=>p[i]))),max=[0,1,2].map(i=>Math.max(...vertices.map(p=>p[i])));let center=mul(add(min,max),.5),padding=Math.max(d.od,...visible.map(b=>b.flange?.od||b.r*2),...ends.map(k=>{if(!d["flange"+k])return 0;let f=fitting(d,k);return f.od+2*f.t}));let maxExtent=Math.max(norm(sub(max,min))+padding,1);if(focusB){center=mul(add(focusB.tip,focusB.base),.5);maxExtent=Math.max(norm(sub(focusB.tip,focusB.base))*1.9,d.od*2.6,2*(focusB.flange?.od||focusB.r*2))}
+let scale=Math.min(W,H)*.94/maxExtent*camera.zoom;function project(p){let v=rot(sub(p,center));return [W/2+camera.panX+v[0]*scale,H/2+camera.panY+v[1]*scale,v[2]]}function line(a,b,color,width=1){ctx.strokeStyle=color;ctx.lineWidth=width;ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke()}
+if($('showPipe').checked){const light=unit([-.5,-.8,.7]);const faces=meshFor(model,$('showFlange').checked,$('showBranch').checked).map(f=>{let pv=f.v.map(project);let a=sub(f.v[1],f.v[0]),b=sub(f.v[2],f.v[0]),normal=unit(cross(a,b));let shade=.44+.56*Math.abs(dot(normal,light));return {pv,depth:pv.reduce((s,p)=>s+p[2],0)/pv.length,group:f.group,shade}}).sort((a,b)=>b.depth-a.depth);for(let f of faces){let base=f.group==='boss'?[55,221,155]:f.group==='branch'?[255,169,52]:f.group==='flange'?[189,204,216]:[79,153,190];let rgb=base.map(c=>Math.round(c*f.shade));ctx.fillStyle=`rgb(${rgb.join(',')})`;ctx.strokeStyle=`rgb(${rgb.join(',')})`;ctx.lineWidth=.7;ctx.beginPath();f.pv.forEach((p,i)=>i===0?ctx.moveTo(p[0],p[1]):ctx.lineTo(p[0],p[1]));ctx.closePath();ctx.fill();ctx.stroke()}}
+if($('showCenter').checked){ctx.setLineDash([6,5]);ctx.strokeStyle='#d5f3ff';ctx.lineWidth=1.5;ctx.beginPath();model.points.forEach(({p},i)=>{let q=project(p);i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1])});ctx.stroke();ctx.setLineDash([]);for(let [i,label] of [[0,'A'],[model.points.length-1,'B']]){let q=project(model.points[i].p);ctx.fillStyle='#ffc466';ctx.beginPath();ctx.arc(q[0],q[1],4,0,Math.PI*2);ctx.fill();ctx.fillText(label,q[0]+8,q[1]-8)}}
+for(const b of visible){let a=project(b.base),e=project(b.tip);if($('showCenter').checked)line(a,e,'#ffe2aa',1);if(b.mark||$('showDims').checked){ctx.beginPath();ctx.arc(e[0],e[1],b.mark?4:2.5,0,Math.PI*2);ctx.strokeStyle='#ffbf52';ctx.lineWidth=1.8;ctx.stroke()}}
+if($('showDims').checked){ctx.font='11px system-ui';let occupied=[];for(let dim of [...visible.map(b=>({p:b.tip,bend:true,text:(b.cancel?'接點':b.mark?'M':'支')+b.no+' '+(b.mark?b.part:b.code+' × '+b.len)})),...model.dims]){let q=project(dim.p);if(q[0]<0||q[1]<0||q[0]>W||q[1]>H)continue;let txt=dim.text,w=ctx.measureText(txt).width+12;let x=clamp(q[0]-w/2,5,W-w-5),y=clamp(q[1]-28,30,H-20);for(let j=0;j<6&&occupied.some(r=>x<r[0]+r[2]&&x+w>r[0]&&y<r[1]+18&&y+18>r[1]);j++)y=clamp(y-22,4,H-20);occupied.push([x,y,w]);line(q,[x+w/2,y+18],'#87a5bb99');ctx.fillStyle='#132a3de8';ctx.fillRect(x,y,w,18);ctx.fillStyle=dim.bend?'#ffc879':'#d5e9f6';ctx.fillText(txt,x+6,y+13)}}axis();let step=100;if(!Number.isFinite(scale)||scale<=0)return;while(step*scale>110)step/=2;while(step*scale<45)step*=2;let sx=W-20-step*scale,sy=H-38;line([sx,sy],[W-20,sy],'#a6c1d8',1.5);line([sx,sy-4],[sx,sy+4],'#a6c1d8');line([W-20,sy-4],[W-20,sy+4],'#a6c1d8');ctx.fillStyle='#a6c1d8';ctx.font='10px system-ui';ctx.fillText(`${fmt(step,step<1?2:0)} mm`,sx,sy-8);$('scaleText').textContent=`mm · 正交投影 · ${Math.round(camera.zoom*100)}%`}
+$('fit').onclick=()=>{focusB=null;camera.zoom=1;camera.panX=camera.panY=0;draw()};document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>setView(b.dataset.view));['showPipe','showCenter','showDims','showFlange','showBranch'].forEach(id=>$(id).onchange=draw);const pointers=new Map();
+let previous=null,pendingFrame=false;
+function cameraRows(){
+ if(camera.rows)return camera.rows;
+ const a=camera.yaw,b=camera.pitch,x=[Math.cos(a),-Math.sin(a),0],y=[Math.sin(a)*Math.sin(b),Math.cos(a)*Math.sin(b),-Math.cos(b)];
+ return [x,y,cross(x,y)]
+}
+function rotateScreen(k,a){
+ if(Math.abs(a)<1e-10)return;
+ const c=Math.cos(a),s=Math.sin(a),old=cameraRows();
+ const row=j=>old[0].map((_,n)=>{
+  const v=[old[0][n],old[1][n],old[2][n]];
+  return c*v[j]+s*cross(k,v)[j]+(1-c)*k[j]*dot(k,v)
+ });
+ const x=unit(row(0)),z=unit(cross(x,row(1)));
+ camera.rows=[x,cross(z,x),z];
+ document.querySelectorAll('[data-view]').forEach(b=>b.classList.remove('active'))
+}
+function ball(g){
+ const r=Math.max(1,.48*Math.min(W,H)),x=(g.x-W/2-camera.panX)/r,y=(g.y-H/2-camera.panY)/r,l=x*x+y*y;
+ return unit([x,y,l<.5?-Math.sqrt(1-l):-.5/Math.sqrt(l)])
+}
+function gesture(){
+ const [a,b]=pointers.values();
+ if(!b)return a?{count:1,...a}:null;
+ const dx=b.x-a.x,dy=b.y-a.y;
+ return {count:2,x:(a.x+b.x)/2,y:(a.y+b.y)/2,dist:Math.hypot(dx,dy),angle:Math.atan2(dy,dx)}
+}
+function changeCamera(old,g){
+ if(!old||!g||old.count!==g.count)return;
+ if(g.count===2){
+  const safe=Math.min(old.dist,g.dist)>8;
+  const roll=safe?g.angle-old.angle:0,zoom=clamp(camera.zoom*(safe?g.dist/old.dist:1),.2,10);
+  const scale=zoom/camera.zoom,c=Math.cos(roll)*scale,s=Math.sin(roll)*scale;
+  const dx=W/2+camera.panX-old.x,dy=H/2+camera.panY-old.y;
+  camera.panX=g.x-W/2+c*dx-s*dy;camera.panY=g.y-H/2+s*dx+c*dy;
+  camera.zoom=zoom;rotateScreen([0,0,1],roll)
+ }else if(g.pan){camera.panX+=g.x-old.x;camera.panY+=g.y-old.y}
+ else{
+  const a=ball(old),b=ball(g),axis=cross(a,b),n=norm(axis);
+  if(n>1e-10)rotateScreen(mul(axis,1/n),Math.atan2(n,dot(a,b)))
+ }
+ if(!pendingFrame){pendingFrame=true;requestAnimationFrame(()=>{pendingFrame=false;draw()})}
+}
+function pointerPos(e,pan){
+ const rect=cv.getBoundingClientRect();
+ return {x:e.clientX-rect.left,y:e.clientY-rect.top,pan:!!pan}
+}
+cv.addEventListener('pointerdown',e=>{
+ if(pointers.size>=2)return;
+ try{cv.setPointerCapture(e.pointerId)}catch{}
+ pointers.set(e.pointerId,pointerPos(e,e.shiftKey||e.button===1||e.button===2));previous=gesture()
+});
+cv.addEventListener('pointermove',e=>{
+ const old=pointers.get(e.pointerId);if(!old)return;
+ pointers.set(e.pointerId,pointerPos(e,old.pan||e.shiftKey));const g=gesture();changeCamera(previous,g);previous=g
+});
+function end(e){if(pointers.delete(e.pointerId))previous=gesture()}
+for(const type of ['pointerup','pointercancel','lostpointercapture'])cv.addEventListener(type,end);
+window.addEventListener('blur',()=>{pointers.clear();previous=null});
+for(const type of ['gesturestart','gesturechange','gestureend'])cv.addEventListener(type,e=>e.preventDefault(),{passive:false});
+cv.addEventListener('contextmenu',e=>e.preventDefault());cv.addEventListener('wheel',e=>{e.preventDefault();camera.zoom=clamp(camera.zoom*Math.exp(-e.deltaY*.0012),.2,10);draw()},{passive:false});$('plus').onclick=()=>{camera.zoom=Math.min(10,camera.zoom*1.3);draw()};
+$('minus').onclick=()=>{camera.zoom=Math.max(.2,camera.zoom/1.3);draw()};
+$('wide').onclick=()=>{const big=document.querySelector('.viewer').classList.toggle('big');document.body.classList.toggle('lock',big);$('wide').textContent=big?'返回':'全螢幕';resize()};
+function sample(i){
+ let points=[{p:[-350,0,0],t:[1,0,0]},{p:[0,0,0],t:[1,0,0]}];
+ for(let j=1;j<=20;j++){let a=j*Math.PI/40;points.push({p:[130*Math.sin(a),130-130*Math.cos(a),0],t:[Math.cos(a),Math.sin(a),0]})}
+ points.push({p:[130,330,0],t:[0,1,0]});
+ let branches=[{base:[-160,0,0],dir:[0,0,1],axis:[1,0,0],tip:[-160,0,190],r:21,reach:190,flange:{od:110,t:14},no:1,code:'32A',len:145}];
+ if(i===2)branches=[];
+ if(i===3){points=points.slice(0,2);points[1].p=[220,0,0]}
+ return {piece:'DEMO-0'+i,spool:'0000'+i,line:i===3?'範例 B':'範例 A',nominal:'80A',od:89,wall:4,flangeA:true,flangeB:i!==2,specA:{od:175,id:90,t:18},specB:{od:175,id:90,t:18},model:{points,branches,bends:i===3?0:1,dims:[{p:[-175,0,0],text:i===3?'570 mm':'350 mm'}]}}
+}
+const demo=[1,2,3].map(sample),text=(id,v)=>$(id).textContent=v;
+let all=demo,filtered=[],list=[],serial=0;
+function display(i){
+ d=list[i];model=d?.model||null;
+ $('piece').value=$('spool').value=String(i);
+ text('pieceLabel',d?d.piece+'  /  '+d.spool:'找不到符合的管件');
+ text('meta',model?[d.nominal,'Ø'+d.od+' × '+d.wall+' mm',model.bends+' 彎',model.branches.filter(b=>!b.mark).length+' 支管',(+!!d.flangeA + +!!d.flangeB+model.branches.filter(b=>b.flange).length)+' 法蘭'].join(' · '):'');
+ text('warn',d?.error||d?.note||'');text('scaleText','');
+ $('prev').disabled=$('next').disabled=list.length<2;setView('iso')
+}
+function byline(){
+ list=filtered.filter(x=>x.line===$('line').value);
+ for(let k of ['piece','spool']){
+  $(k).replaceChildren(...list.map((x,i)=>new Option(x[k],String(i))))
+ }
+ display(0)
+}
+const normKey=s=>String(s).toUpperCase().replace(/[‐‑–—－]/g,'-').replace(/\s/g,'');
+function search(){
+ const q=normKey($('search').value);
+ filtered=q?all.filter(x=>[x.spool,x.piece,x.line].some(v=>normKey(v).includes(q))):all;
+ const lines=[...new Set(filtered.map(x=>x.line))].sort();
+ $('line').replaceChildren(...lines.map(x=>new Option(x,x)));
+ const exact=filtered.find(x=>[x.piece,x.spool].some(v=>normKey(v)===q));
+ $('line').value=exact?.line??lines[0]??'';
+ text('stat',(all===demo?'示範 ':'')+filtered.length+' 筆');
+ byline();if(exact)display(list.indexOf(exact))
+}
+$('line').onchange=byline;
+for(let k of ['piece','spool'])$(k).onchange=()=>display(+$(k).value);
+$('search').oninput=search;
+$('search').onkeydown=e=>{if(e.key==='Enter')e.target.blur()};
+for(let [id,delta] of [['prev',-1],['next',1]])$(id).onclick=()=>display((list.indexOf(d)+delta+list.length)%list.length);
+function applyBook(rows){all=rows;$('clear').hidden=all===demo;$('search').value='';search()}
+function parse(raw){
+ const obj=JSON.parse(raw),rows=obj.pipes;
+ if(obj.format!=='PV33'||!Array.isArray(rows)||!rows.length||rows.length>30000||!rows.every(x=>typeof x.line==='string'&&typeof x.spool==='string'&&typeof x.piece==='string'&&(x.error||x.od>0&&x.model?.points?.length>=2&&Array.isArray(x.model.branches)&&Array.isArray(x.model.dims))))throw Error('format');
+ return rows
+}
+function cache(mode,value){
+ return new Promise((resolve,reject)=>{
+ let req=indexedDB.open('PipeViewerWeb',1);
+ req.onupgradeneeded=()=>req.result.createObjectStore('local');
+ req.onerror=req.onblocked=()=>reject();
+ req.onsuccess=()=>{let db=req.result,tr=db.transaction('local',mode==='get'?'readonly':'readwrite'),st=tr.objectStore('local'),op=mode==='put'?st.put(value,'book'):st[mode]('book');
+ tr.oncomplete=()=>{db.close();resolve(op.result)};tr.onabort=()=>{db.close();reject()}}
+ })
+}
+$('file').onchange=async e=>{
+ let f=e.target.files[0];if(!f)return;e.target.value='';serial++;
+ if(f.size>50e6)return alert('圖冊檔案過大');
+ let raw;
+ try{raw=await f.text();let rows=parse(raw);applyBook(rows)}catch{alert('請選擇 PIPE VIEWER 網頁版 JSON 圖冊');return}
+ try{await cache('put',raw)}catch{alert('本次可用，Safari 無法記住圖冊，下次請重新選取。')}
+};
+$('clear').onclick=async()=>{if(confirm('清除此瀏覽器儲存的圖冊？原始檔案將保留。')){serial++;applyBook(demo);try{await cache('delete')}catch{alert('清除失敗，請清除網站資料')}}};
+applyBook(demo);new ResizeObserver(resize).observe(cv);resize();
+cache('get').then(raw=>{if(!serial&&raw)applyBook(parse(raw))}).catch(()=>{});
+</script></body></html>
